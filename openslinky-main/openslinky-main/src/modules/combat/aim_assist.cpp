@@ -197,8 +197,8 @@ math::Vec3d apply_multipoint_noise(
 }
 
 // sub_18004D390
-void step_aim_towards(math::Vec2f angle_diff, float dt) noexcept {
-    const float min_fov = s_mod.fov.value.min;
+void step_aim_towards(math::Vec2f angle_diff, float dt, bool apply_min_fov = true) noexcept {
+    const float min_fov = apply_min_fov ? s_mod.fov.value.min : 0.0f;
     const float dyaw = (angle_diff.x <= 0.0f)
                            ? std::fmin(angle_diff.x + min_fov, 0.0f)
                            : std::fmax(angle_diff.x - min_fov, 0.0f);
@@ -383,7 +383,10 @@ TargetEvalResult evaluate_candidate_target(
 }
 
 void clear_locked_target(events::GameContext* ctx) noexcept {
-    if (mc::g_aimassist_target_entity != nullptr) {
+    if (mc::g_aimassist_target_entity != nullptr &&
+        ctx != nullptr &&
+        ctx->jni != nullptr &&
+        ctx->jni->env != nullptr) {
         ctx->jni->env->DeleteGlobalRef(mc::g_aimassist_target_entity);
     }
     mc::g_aimassist_target_entity = nullptr;
@@ -403,11 +406,15 @@ void on_frame_update(void* event) noexcept {
         if (!mc::try_claim_aim_priority(100u)) {
             return;
         }
-        if (!s_silent_spoofing && s_mod.mode.value == 2) {
-            s_silent_spoofing = true;
-        }
-        if (s_silent_spoofing && !mc::is_rotation_spoof_active()) {
-            return;
+        if (s_mod.mode.value == 2) {
+            if (!s_silent_spoofing) {
+                s_silent_spoofing = true;
+            }
+            if (!mc::is_rotation_spoof_active()) {
+                return;
+            }
+        } else {
+            s_silent_spoofing = false;
         }
 
         const math::Vec3d prev_pos = mc::entity_get_prev_position(ctx->jni, ctx->local_player);
@@ -440,7 +447,7 @@ void on_frame_update(void* event) noexcept {
             if (math::vec2_length(diff) < 10.0f) {
                 s_silent_spoofing = false;
             }
-            step_aim_towards(diff, static_cast<float>(ev->delta_time));
+            step_aim_towards(diff, static_cast<float>(ev->delta_time), false);
         } else {
             s_silent_spoofing = false;
         }
@@ -452,6 +459,11 @@ void on_module_state_changed(void* event) noexcept {
     auto* ev = static_cast<events::ModuleStateChangedEvent*>(event);
     if (ev->module == &s_mod.base && !ev->enabled) {
         clear_locked_target(ev->ctx);
+        s_silent_spoofing = false;
+        s_last_switch_index = 0;
+        s_click_start_warmup_ticks = 0;
+        s_prev_aim_point = {};
+        s_cur_aim_point = {};
     }
 }
 
@@ -592,27 +604,26 @@ void on_post_living_update(void* event) noexcept {
     }
 
     JNIEnv* env = ctx->jni->env;
-    if (env->IsSameObject(mc::g_aimassist_target_entity, best_entity)) {
+    const bool same_target =
+        mc::g_aimassist_target_entity != nullptr &&
+        env->IsSameObject(mc::g_aimassist_target_entity, best_entity) != JNI_FALSE;
+    if (same_target) {
         s_prev_aim_point = s_cur_aim_point;
         s_cur_aim_point = best_eval.aim_point;
     } else {
         s_cur_aim_point = best_eval.aim_point;
         s_prev_aim_point = best_eval.aim_point;
-    }
-    s_should_pull = best_eval.should_pull;
-
-    jobject prev_ref = nullptr;
-    if (mc::g_aimassist_target_entity != nullptr) {
-        env->DeleteGlobalRef(mc::g_aimassist_target_entity);
-        prev_ref = mc::g_aimassist_target_entity;
-    }
-    if (!env->IsSameObject(prev_ref, best_entity)) {
+        if (mc::g_aimassist_target_entity != nullptr) {
+            env->DeleteGlobalRef(mc::g_aimassist_target_entity);
+            mc::g_aimassist_target_entity = nullptr;
+        }
         jobject fresh_ref = env->NewGlobalRef(best_entity);
         if (fresh_ref != nullptr) {
             mc::g_aimassist_target_entity = fresh_ref;
             s_target_lock_ticks = 0;
         }
     }
+    s_should_pull = best_eval.should_pull;
     s_last_switch_index = best_idx;
 }
 

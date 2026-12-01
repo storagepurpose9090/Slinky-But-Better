@@ -69,6 +69,9 @@ bool weapons_is_holding_weapon(
     jobject player,
     uint32_t* out_weapon_flags = nullptr) noexcept;
 
+// Checks whether `player` is holding any Minecraft axe (wood/stone/iron/gold/diamond).
+bool weapons_is_holding_axe(events::JniContext* jni, jobject player) noexcept;
+
 // Convenience overload with `out_weapon_flags == nullptr` (sub_180059830)
 bool weapons_is_holding_weapon_simple(events::JniContext* jni, jobject player) noexcept;
 

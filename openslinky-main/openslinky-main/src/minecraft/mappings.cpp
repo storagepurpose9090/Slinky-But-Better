@@ -170,10 +170,14 @@ int resolve_field_2v(
     int flavor,
     const FlavorMembers2V& specs,
     jfieldID* out_fid,
-    const char* override_desc = nullptr
+    const char* fallback_desc = nullptr
 ) noexcept {
     const MemberSpec& s = specs[ver][flavor];
-    return resolve_field_const(env, cls, s.name, override_desc ? override_desc : s.desc, out_fid);
+    int err = resolve_field_const(env, cls, s.name, s.desc, out_fid);
+    if (err != 0 && fallback_desc != nullptr) {
+        err = resolve_field_const(env, cls, s.name, fallback_desc, out_fid);
+    }
+    return err;
 }
 
 int resolve_static_field_2v(
@@ -619,7 +623,7 @@ int resolve_all_mappings(Mappings* mappings, MappingResolveContext* ctx) noexcep
     if (int err = resolve_field_2v(env, mappings->cls_game_settings, ver, flavor, {{{"as", "[Lbal;"}, {"keyBindings", "[Lnet/minecraft/client/settings/KeyBinding;"}, {"field_74324_K", "[Lnet/minecraft/client/settings/KeyBinding;"}}, {{"ax", "[Lavb;"}, {"keyBindings", "[Lnet/minecraft/client/settings/KeyBinding;"}, {"field_74324_K", "[Lnet/minecraft/client/settings/KeyBinding;"}}}, &mappings->fid_settings_key_bindings)) return err;
     if (int err = resolve_field_2v(env, mappings->cls_game_settings, ver, flavor, {{{"aw", "I"}, {"thirdPersonView", "I"}, {"field_74320_O", "I"}}, {{"aB", "I"}, {"thirdPersonView", "I"}, {"field_74320_O", "I"}}}, &mappings->fid_settings_third_person_view)) return err;
     if (int err = resolve_class_2v(env, loader, ver, is_deobf, {"azu", "net/minecraft/util/MovingObjectPosition", "auh", "net/minecraft/util/MovingObjectPosition"}, &mappings->cls_moving_object_position)) return err;
-    if (int err = resolve_field_2v(env, mappings->cls_moving_object_position, ver, flavor, {{{"a", "Lazv;"}, {"typeOfHit", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;"}, {"field_72313_a", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;"}}, {{"a", "Lauh$a;"}, {"typeOfHit", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;"}, {"field_72313_a", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;"}}}, &mappings->fid_mop_type_of_hit, mappings->lunar_underscore_inner ? "Lnet/minecraft/util/MovingObjectPosition_MovingObjectType;" : nullptr)) return err;
+    if (int err = resolve_field_2v(env, mappings->cls_moving_object_position, ver, flavor, {{{"a", "Lazv;"}, {"typeOfHit", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;"}, {"field_72313_a", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;"}}, {{"a", "Lauh$a;"}, {"typeOfHit", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;"}, {"field_72313_a", "Lnet/minecraft/util/MovingObjectPosition$MovingObjectType;"}}}, &mappings->fid_mop_type_of_hit, (flavor == static_cast<int>(MappingFlavor::kMcp)) ? "Lnet/minecraft/util/MovingObjectPosition_MovingObjectType;" : nullptr)) return err;
     if (int err = resolve_field_2v(env, mappings->cls_moving_object_position, ver, flavor, {{{"f", "Lazw;"}, {"hitVec", "Lnet/minecraft/util/Vec3;"}, {"field_72307_f", "Lnet/minecraft/util/Vec3;"}}, {{"c", "Laui;"}, {"hitVec", "Lnet/minecraft/util/Vec3;"}, {"field_72307_f", "Lnet/minecraft/util/Vec3;"}}}, &mappings->fid_mop_hit_vec)) return err;
     if (int err = resolve_field_2v(env, mappings->cls_moving_object_position, ver, flavor, {{{"g", "Lsa;"}, {"entityHit", "Lnet/minecraft/entity/Entity;"}, {"field_72308_g", "Lnet/minecraft/entity/Entity;"}}, {{"d", "Lpk;"}, {"entityHit", "Lnet/minecraft/entity/Entity;"}, {"field_72308_g", "Lnet/minecraft/entity/Entity;"}}}, &mappings->fid_mop_entity_hit)) return err;
     if (ver == 0) {

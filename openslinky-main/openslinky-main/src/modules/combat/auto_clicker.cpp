@@ -46,6 +46,7 @@ int32_t s_exhaust_remaining_clicks = 0;
 void on_game_tick(void* event) noexcept;
 void on_frame_update(void* event) noexcept;
 void on_mid_living_update(void* event) noexcept;
+void on_module_state_changed(void* event) noexcept;
 void render_settings(gui::ClickGui* gui, gui::GuiRenderer* renderer) noexcept;
 void visit_config(config::ConfigArchive* ar) noexcept;
 int format_hud_tag(char* out_buf) noexcept;
@@ -73,6 +74,7 @@ struct AutoClickerModule {
         base.events[events::kEventGameTick] = {&on_game_tick, 0};
         base.events[events::kEventFrameUpdate] = {&on_frame_update, 0};
         base.events[events::kEventMidLivingUpdate] = {&on_mid_living_update, 0};
+        base.events[events::kEventModuleStateChanged] = {&on_module_state_changed, 0};
         base.render_settings = &render_settings;
         base.visit_config = &visit_config;
         base.format_hud_tag = &format_hud_tag;
@@ -151,8 +153,11 @@ void on_frame_update(void* event) noexcept {
             return;
         }
 
-        if ((s_mop_type == 1 && s_mod.allow_block_break.value) ||
-            (s_mod.require_weapon.value && !weapons_is_holding_weapon_simple(ctx->jni, ctx->local_player))) {
+        const bool weapon_ok = !s_mod.require_weapon.value ||
+                               weapons_is_holding_weapon_simple(ctx->jni, ctx->local_player) ||
+                               weapons_is_holding_axe(ctx->jni, ctx->local_player);
+
+        if ((s_mop_type == 1 && s_mod.allow_block_break.value) || !weapon_ok) {
             if ((synth_toggled & 1u) != 0u) {
                 input::post_synthetic_mouse_button(!s_attack_bound_to_rmb, (btn_down & 1u) == 0u);
             }
@@ -192,6 +197,9 @@ void on_frame_update(void* event) noexcept {
                 cps *= ((slow_wave + 1.0f) + med_wave) + fast_wave;
                 cps *= (s_cps_gauss.next_standard_normal() * sigma) + 1.0f;
             }
+            // Clamp randomized CPS so unbounded normal tails never produce <= 0 CPS
+            // and freeze s_click_timer_sec with +INF or multi-minute delays.
+            cps = std::fmax(1.0f, cps);
 
             auto calc_exhaust_chance = [&]() noexcept -> float {
                 const math::Vec2f cur_rot = mc::entity_get_rotation(ctx->jni, ctx->local_player);
@@ -219,6 +227,7 @@ void on_frame_update(void* event) noexcept {
                 step_delay = 0.5f / cps;
                 simulate_exhaust(&step_delay, calc_exhaust_chance());
             }
+            step_delay = std::fmax(0.001f, step_delay);
 
             s_click_timer_sec += static_cast<double>(step_delay);
             s_last_press_duration_sec = static_cast<double>(step_delay);
@@ -292,6 +301,28 @@ void on_mid_living_update(void* event) noexcept {
         jobject mop = mc::mc_get_object_mouse_over(ctx->jni, ctx->minecraft);
         s_mop_type = (mop != nullptr) ? mc::mop_get_type_ordinal(ctx->jni, mop) : 0;
     }
+}
+
+void on_module_state_changed(void* event) noexcept {
+    const auto* ev = static_cast<const events::ModuleStateChangedEvent*>(event);
+    if (ev->module != &s_mod.base || ev->enabled) {
+        return;
+    }
+
+    if (ev->ctx != nullptr && ev->ctx->key_states != nullptr) {
+        const uint8_t raw_key = ev->ctx->key_states[s_attack_bound_to_rmb ? input::KEY_MOUSE2 : input::KEY_MOUSE1];
+        const uint8_t btn_down = raw_key & 1u;
+        const uint8_t synth_toggled = static_cast<uint8_t>((raw_key & 2u) >> 1);
+        if (synth_toggled != 0u) {
+            input::post_synthetic_mouse_button(!s_attack_bound_to_rmb, btn_down == 0u);
+        }
+    }
+
+    s_click_timer_sec = 0.0;
+    s_last_press_duration_sec = 0.0;
+    s_last_hovered_slot = -1;
+    s_butterfly_double_next = false;
+    s_exhaust_remaining_clicks = 0;
 }
 
 // sub_18004E7E0

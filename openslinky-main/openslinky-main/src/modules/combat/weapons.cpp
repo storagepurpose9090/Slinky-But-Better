@@ -28,6 +28,7 @@ constexpr uint32_t kAxeItemBitmask   = 270671873u;
 util::PodVector<mc::ItemIdEntry> s_extra_items{};
 int32_t s_cached_ticks_existed = 0;
 bool s_cached_is_holding_weapon = false;
+bool s_cached_is_holding_axe = false;
 uint32_t s_cached_enchant_flags = 0;
 
 void get_extra_item_picker_options(const char* const** out_items, size_t* out_count) noexcept {
@@ -200,11 +201,19 @@ bool weapons_is_holding_weapon(
     if (ticks != s_cached_ticks_existed) {
         s_cached_ticks_existed = ticks;
         s_cached_enchant_flags = 0;
+        s_cached_is_holding_axe = false;
 
         jobject inv = mc::player_get_inventory(jni, player);
         const int32_t slot = mc::inv_player_get_current_item(jni, inv);
         jobject stack = mc::inventory_get_stack_in_slot(jni, inv, slot);
         if (stack != nullptr) {
+            jobject item = mc::item_stack_get_item(jni, stack);
+            if (item != nullptr) {
+                const int32_t item_id = mc::item_get_id(jni, item);
+                const uint32_t rel = static_cast<uint32_t>(item_id - 258);
+                s_cached_is_holding_axe = (rel <= 0x1Cu) && (((kAxeItemBitmask >> rel) & 1u) != 0u);
+            }
+
             const uint32_t ench_flags = get_stack_enchant_flags(jni, stack);
             s_cached_enchant_flags = ench_flags;
 
@@ -215,7 +224,6 @@ bool weapons_is_holding_weapon(
                 ((ench_flags & kWeaponEnchantKnockback) == 0 || !s_mod.enchant_knockback.value) &&
                 (ench_flags < kWeaponEnchantFireAspect || !s_mod.enchant_fire_aspect.value))
             {
-                jobject item = mc::item_stack_get_item(jni, stack);
                 holding = is_configured_weapon_item(jni, item);
             }
             s_cached_is_holding_weapon = holding;
@@ -233,6 +241,11 @@ bool weapons_is_holding_weapon(
 // sub_180059830
 bool weapons_is_holding_weapon_simple(events::JniContext* jni, jobject player) noexcept {
     return weapons_is_holding_weapon(jni, player, nullptr);
+}
+
+bool weapons_is_holding_axe(events::JniContext* jni, jobject player) noexcept {
+    weapons_is_holding_weapon(jni, player, nullptr);
+    return s_cached_is_holding_axe;
 }
 
 // sub_180059840

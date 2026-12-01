@@ -18,6 +18,7 @@
 #include <tlhelp32.h>
 #include <winternl.h>
 
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -64,22 +65,41 @@ struct Candidate {
     int score = 0;
 };
 
-void out(const wchar_t* format, ...) {
-    va_list args;
-    va_start(args, format);
-    std::vfwprintf(stdout, format, args);
-    va_end(args);
+bool g_vt_enabled = false;
+bool g_console_out = false;
+
+void write_console_str(const wchar_t* text, size_t len) {
+    if (g_console_out) {
+        HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+        if (output != INVALID_HANDLE_VALUE) {
+            DWORD written = 0;
+            if (WriteConsoleW(output, text, static_cast<DWORD>(len), &written, nullptr)) {
+                return;
+            }
+        }
+    }
+    std::fputws(text, stdout);
     std::fflush(stdout);
 }
 
-void pause_if_console() {
-    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
-    DWORD mode = 0;
-    if (input != INVALID_HANDLE_VALUE && GetConsoleMode(input, &mode)) {
-        std::fputws(L"\nPress Enter to close...", stdout);
-        std::fflush(stdout);
-        wchar_t buffer[8];
-        std::fgetws(buffer, 8, stdin);
+void out(const wchar_t* format, ...) {
+    wchar_t stack_buf[1024];
+    va_list args;
+    va_start(args, format);
+    int len = std::vswprintf(stack_buf, sizeof(stack_buf) / sizeof(stack_buf[0]), format, args);
+    va_end(args);
+
+    if (len >= 0 && static_cast<size_t>(len) < (sizeof(stack_buf) / sizeof(stack_buf[0]))) {
+        write_console_str(stack_buf, static_cast<size_t>(len));
+        return;
+    }
+
+    std::vector<wchar_t> dyn_buf(4096);
+    va_start(args, format);
+    len = std::vswprintf(dyn_buf.data(), dyn_buf.size(), format, args);
+    va_end(args);
+    if (len > 0) {
+        write_console_str(dyn_buf.data(), static_cast<size_t>(len));
     }
 }
 
@@ -89,23 +109,98 @@ bool has_console_output() {
     return output != INVALID_HANDLE_VALUE && GetConsoleMode(output, &mode) != FALSE;
 }
 
+void init_console_ui() {
+    g_console_out = has_console_output();
+    if (!g_console_out) {
+        return;
+    }
+    HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD mode = 0;
+    if (GetConsoleMode(output, &mode)) {
+        if (SetConsoleMode(output, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING)) {
+            g_vt_enabled = true;
+            out(L"\x1b[?25l");
+        }
+    }
+}
+
+void restore_console_cursor() {
+    if (g_vt_enabled) {
+        out(L"\x1b[?25h\x1b[0m");
+    }
+}
+
+struct CursorGuard {
+    ~CursorGuard() {
+        restore_console_cursor();
+    }
+};
+
+const wchar_t* c_reset() { return g_vt_enabled ? L"\x1b[0m" : L""; }
+const wchar_t* c_border() { return g_vt_enabled ? L"\x1b[38;2;63;63;70m" : L""; }
+const wchar_t* c_muted() { return g_vt_enabled ? L"\x1b[38;2;148;163;184m" : L""; }
+const wchar_t* c_white() { return g_vt_enabled ? L"\x1b[38;2;244;244;245m" : L""; }
+const wchar_t* c_accent() { return g_vt_enabled ? L"\x1b[38;2;140;235;43m" : L""; }
+const wchar_t* c_cyan() { return g_vt_enabled ? L"\x1b[38;2;56;189;248m" : L""; }
+const wchar_t* c_err() { return g_vt_enabled ? L"\x1b[38;2;248;113;113m" : L""; }
+
+void pause_if_console() {
+    restore_console_cursor();
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode = 0;
+    if (input != INVALID_HANDLE_VALUE && GetConsoleMode(input, &mode)) {
+        out(L"\n  %lsPress Enter to close...%ls", c_muted(), c_reset());
+        wchar_t buffer[8];
+        std::fgetws(buffer, 8, stdin);
+    }
+}
+
 void print_banner() {
+    const wchar_t* b = c_border();
+    const wchar_t* r = c_reset();
+    const wchar_t* g1 = g_vt_enabled ? L"\x1b[38;2;140;235;43m" : L"";
+    const wchar_t* g2 = g_vt_enabled ? L"\x1b[38;2;110;231;90m" : L"";
+    const wchar_t* g3 = g_vt_enabled ? L"\x1b[38;2;74;222;128m" : L"";
+    const wchar_t* g4 = g_vt_enabled ? L"\x1b[38;2;52;211;153m" : L"";
+    const wchar_t* g5 = g_vt_enabled ? L"\x1b[38;2;45;212;191m" : L"";
+    const wchar_t* g6 = g_vt_enabled ? L"\x1b[38;2;56;189;248m" : L"";
+
     out(L"\n");
-    out(L"  +----------------------------------------------+\n");
-    out(L"  |        S L I N K Y   C L I E N T             |\n");
-    out(L"  |              I N J E C T O R                 |\n");
-    out(L"  +----------------------------------------------+\n");
+    out(L"  %ls\x256d\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x256e%ls\n", b, r);
+    out(L"  %ls\x2502%ls                                                    %ls\x2502%ls\n", b, r, b, r);
+    out(L"  %ls\x2502%ls   %ls\x2588\x2588\x2588\x2588\x2588\x2588\x2588\x2557\x2588\x2588\x2557     \x2588\x2588\x2557\x2588\x2588\x2588\x2557   \x2588\x2588\x2557\x2588\x2588\x2557  \x2588\x2588\x2557\x2588\x2588\x2557   \x2588\x2588\x2557   %ls\x2502%ls\n", b, r, g1, b, r);
+    out(L"  %ls\x2502%ls   %ls\x2588\x2588\x2554\x2550\x2550\x2550\x2550\x255d\x2588\x2588\x2551     \x2588\x2588\x2551\x2588\x2588\x2588\x2588\x2557  \x2588\x2588\x2551\x2588\x2588\x2551 \x2588\x2588\x2554\x255d\x255a\x2588\x2588\x2557 \x2588\x2588\x2554\x255d   %ls\x2502%ls\n", b, r, g2, b, r);
+    out(L"  %ls\x2502%ls   %ls\x2588\x2588\x2588\x2588\x2588\x2588\x2588\x2557\x2588\x2588\x2551     \x2588\x2588\x2551\x2588\x2588\x2554\x2588\x2588\x2557 \x2588\x2588\x2551\x2588\x2588\x2588\x2588\x2588\x2554\x255d  \x255a\x2588\x2588\x2588\x2588\x2554\x255d    %ls\x2502%ls\n", b, r, g3, b, r);
+    out(L"  %ls\x2502%ls   %ls\x255a\x2550\x2550\x2550\x2550\x2588\x2588\x2551\x2588\x2588\x2551     \x2588\x2588\x2551\x2588\x2588\x2551\x255a\x2588\x2588\x2557\x2588\x2588\x2551\x2588\x2588\x2554\x2550\x2588\x2588\x2557   \x255a\x2588\x2588\x2554\x255d     %ls\x2502%ls\n", b, r, g4, b, r);
+    out(L"  %ls\x2502%ls   %ls\x2588\x2588\x2588\x2588\x2588\x2588\x2588\x2551\x2588\x2588\x2588\x2588\x2588\x2588\x2588\x2557\x2588\x2588\x2551\x2588\x2588\x2551 \x255a\x2588\x2588\x2588\x2588\x2551\x2588\x2588\x2551  \x2588\x2588\x2557   \x2588\x2588\x2551      %ls\x2502%ls\n", b, r, g5, b, r);
+    out(L"  %ls\x2502%ls   %ls\x255a\x2550\x2550\x2550\x2550\x2550\x2550\x255d\x255a\x2550\x2550\x2550\x2550\x2550\x2550\x255d\x255a\x2550\x255d\x255a\x2550\x255d  \x255a\x2550\x2550\x2550\x255d\x255a\x2550\x255d  \x255a\x2550\x255d   \x255a\x2550\x255d      %ls\x2502%ls\n", b, r, g6, b, r);
+    out(L"  %ls\x2502%ls                                                    %ls\x2502%ls\n", b, r, b, r);
+    out(L"  %ls\x2502%ls          %lsCLIENT INJECTOR  \x2022  x64 JVM%ls               %ls\x2502%ls\n", b, r, c_muted(), r, b, r);
+    out(L"  %ls\x2570\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x2500\x256f%ls\n", b, r);
     out(L"\n");
 }
 
-// Shows a live 5..1 countdown, then lets the window close on its own.
+// Shows a live 5..1 countdown with progress bar, then lets the window close on its own.
 void countdown_and_close(unsigned seconds) {
+    constexpr unsigned kBarWidth = 20u;
     for (unsigned remaining = seconds; remaining > 0u; --remaining) {
-        out(L"\r  [*] Closing in %u second%ls...   ", remaining,
-            remaining == 1u ? L"" : L"s");
+        const unsigned filled = (remaining * kBarWidth) / (seconds > 0u ? seconds : 1u);
+        std::wstring bar;
+        bar.reserve(kBarWidth);
+        for (unsigned i = 0u; i < kBarWidth; ++i) {
+            bar.push_back(i < filled ? L'\x2588' : L'\x2591');
+        }
+        out(L"\r  %ls\x2022%ls  %lsClosing%ls    %ls%us%ls  %ls[%ls%ls%ls]%ls   ",
+            c_muted(), c_reset(),
+            c_muted(), c_reset(),
+            c_white(), remaining, c_reset(),
+            c_border(), c_accent(), bar.c_str(), c_border(), c_reset());
         Sleep(1000u);
     }
-    out(L"\r  [+] Done. Good game.                            \n");
+    out(L"\r  %ls\x2713%ls  %lsDone%ls       %lsGood game.%ls                        \n",
+        c_accent(), c_reset(),
+        c_muted(), c_reset(),
+        c_white(), c_reset());
 }
 
 std::wstring exe_directory() {
@@ -564,7 +659,9 @@ void list_candidates(const Options& options) {
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
-    SetConsoleTitleW(L"Slinky Injector");
+    SetConsoleTitleW(L"Slinky Client \x2014 Injector");
+    init_console_ui();
+    CursorGuard cursor_guard{};
 
     Options options{};
     bool show_help = false;
@@ -578,7 +675,7 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
 
-    const bool interactive = has_console_output();
+    const bool interactive = g_console_out;
     if (interactive) {
         print_banner();
     }
@@ -596,19 +693,22 @@ int wmain(int argc, wchar_t** argv) {
 
     std::wstring dll_error;
     if (!file_exists(options.dll_path)) {
-        out(L"Client DLL not found: %ls\n", options.dll_path.c_str());
+        out(L"  %ls\x2717%ls  %lsError%ls      %lsClient DLL not found: %ls%ls\n",
+            c_err(), c_reset(), c_muted(), c_reset(), c_white(), options.dll_path.c_str(), c_reset());
         if (!options.no_pause) pause_if_console();
         return 3;
     }
     if (!validate_dll_architecture(options.dll_path, &dll_error)) {
-        out(L"%ls\n", dll_error.c_str());
+        out(L"  %ls\x2717%ls  %lsError%ls      %ls%ls%ls\n",
+            c_err(), c_reset(), c_muted(), c_reset(), c_white(), dll_error.c_str(), c_reset());
         if (!options.no_pause) pause_if_console();
         return 3;
     }
 
     DWORD target_pid = options.pid;
     if (!options.launch_command.empty()) {
-        out(L"  [*] Starting game launcher...\n");
+        out(L"  %ls\x2022%ls  %lsLaunch%ls     %lsStarting game launcher...%ls\n",
+            c_cyan(), c_reset(), c_muted(), c_reset(), c_white(), c_reset());
         if (!launch_command(options.launch_command, &target_pid)) {
             if (!options.no_pause) pause_if_console();
             return 4;
@@ -618,10 +718,21 @@ int wmain(int argc, wchar_t** argv) {
 
     Candidate target{};
     const DWORD deadline = GetTickCount() + static_cast<DWORD>(options.wait_seconds * 1000.0);
+    static constexpr wchar_t kSpinnerFrames[] = L"\x280b\x2819\x2839\x2838\x283c\x2834\x2826\x2827\x2807\x280f";
+    size_t spin_idx = 0;
 
     if (options.pid != 0) {
-        out(L"  [*] Waiting for process %lu...\n", static_cast<unsigned long>(options.pid));
+        if (!interactive) {
+            out(L"  [*] Waiting for process %lu...\n", static_cast<unsigned long>(options.pid));
+        }
         while (true) {
+            if (interactive) {
+                const wchar_t sp = kSpinnerFrames[spin_idx % 10u];
+                ++spin_idx;
+                out(L"\r  %ls%lc%ls  %lsSearch%ls     %lsWaiting for process %lu...%ls   ",
+                    c_cyan(), sp, c_reset(), c_muted(), c_reset(), c_white(),
+                    static_cast<unsigned long>(options.pid), c_reset());
+            }
             Candidate candidate{};
             if (collect_candidate(options.pid, options, &candidate) &&
                 is_target_ready(candidate, options)) {
@@ -629,24 +740,35 @@ int wmain(int argc, wchar_t** argv) {
                 break;
             }
             if (GetTickCount() >= deadline) {
-                out(L"  [!] Process %lu did not become ready (JVM%ls).\n",
+                out(L"\r  %ls\x2717%ls  %lsTimeout%ls    %lsProcess %lu did not become ready (JVM%ls).%ls\n",
+                    c_err(), c_reset(), c_muted(), c_reset(), c_white(),
                     static_cast<unsigned long>(options.pid),
-                    options.require_window ? L" + window" : L"");
+                    options.require_window ? L" + window" : L"", c_reset());
                 if (!options.no_pause) pause_if_console();
                 return 5;
             }
             Sleep(250);
         }
     } else {
-        out(L"  [*] Looking for a running Minecraft (64-bit JVM)...\n");
+        if (!interactive) {
+            out(L"  [*] Looking for a running Minecraft (64-bit JVM)...\n");
+        }
         while (true) {
+            if (interactive) {
+                const wchar_t sp = kSpinnerFrames[spin_idx % 10u];
+                ++spin_idx;
+                out(L"\r  %ls%lc%ls  %lsSearch%ls     %lsLooking for running Minecraft (64-bit JVM)...%ls   ",
+                    c_cyan(), sp, c_reset(), c_muted(), c_reset(), c_white(), c_reset());
+            }
             if (select_best_candidate(options, &target)) {
                 break;
             }
             if (GetTickCount() >= deadline) {
-                out(L"  [!] No ready Minecraft process found within %.0f seconds.\n",
-                    options.wait_seconds);
-                out(L"      Start Minecraft first, or pass --launch.\n");
+                out(L"\r  %ls\x2717%ls  %lsTimeout%ls    %lsNo ready Minecraft process found within %.0f seconds.%ls\n",
+                    c_err(), c_reset(), c_muted(), c_reset(), c_white(),
+                    options.wait_seconds, c_reset());
+                out(L"               %lsStart Minecraft first, or pass --launch.%ls\n",
+                    c_muted(), c_reset());
                 if (!options.no_pause) pause_if_console();
                 return 5;
             }
@@ -655,24 +777,32 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (!is_64_bit_process(target.pid)) {
-        out(L"  [!] Target process %lu is 32-bit. Slinky requires a 64-bit JVM.\n",
-            static_cast<unsigned long>(target.pid));
+        out(L"\r  %ls\x2717%ls  %lsError%ls      %lsTarget process %lu is 32-bit (64-bit JVM required).%ls\n",
+            c_err(), c_reset(), c_muted(), c_reset(), c_white(),
+            static_cast<unsigned long>(target.pid), c_reset());
         if (!options.no_pause) pause_if_console();
         return 6;
     }
 
-    out(L"  [*] Target: %ls  (PID %lu)\n", target.exe_name.c_str(),
-        static_cast<unsigned long>(target.pid));
-    out(L"  [*] Injecting Slinky...\n");
+    out(L"\r  %ls\x2022%ls  %lsTarget%ls     %ls%ls%ls %ls(PID %lu \x2022 64-bit)%ls                  \n",
+        c_cyan(), c_reset(), c_muted(), c_reset(),
+        c_white(), target.exe_name.c_str(), c_reset(),
+        c_muted(), static_cast<unsigned long>(target.pid), c_reset());
+    out(L"  %ls\x2022%ls  %lsInjecting%ls  %lslibslinky.dll...%ls\n",
+        c_cyan(), c_reset(), c_muted(), c_reset(), c_white(), c_reset());
 
     DWORD inject_error = 0;
     if (!inject_dll(target.pid, options.dll_path, &inject_error)) {
-        out(L"  [!] Injection failed (error %lu).\n", static_cast<unsigned long>(inject_error));
+        out(L"  %ls\x2717%ls  %lsFailed%ls     %lsInjection failed (error %lu).%ls\n",
+            c_err(), c_reset(), c_muted(), c_reset(), c_white(),
+            static_cast<unsigned long>(inject_error), c_reset());
         if (!options.no_pause) pause_if_console();
         return 7;
     }
 
-    out(L"  [+] Injection successful! Slinky is loading in the game.\n");
+    out(L"  %ls\x2713%ls  %lsSuccess%ls    %lsSlinky injected! Press %lsRSHIFT%ls%ls in-game to open GUI.%ls\n\n",
+        c_accent(), c_reset(), c_muted(), c_reset(),
+        c_white(), c_accent(), c_white(), c_reset(), c_reset());
     if (!options.no_pause && interactive) {
         countdown_and_close(5u);
     }

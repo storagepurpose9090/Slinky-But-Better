@@ -78,6 +78,15 @@ bool is_category_visible(events::ModuleCategory cat) noexcept {
     }
 }
 
+void maybe_push_welcome_toast() noexcept {
+    uint8_t expected = 0;
+    if (s_welcome_shown.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
+        ToastEntry& toast = push_toast_slot(1);
+        const char* key_name = input::get_key_name(get_gui_module()->keybind);
+        std::snprintf(toast.text, kToastTextMaxChars, "Press %s to open GUI", key_name);
+    }
+}
+
 // Matches sub_180056770
 void on_module_state_changed(void* raw_event) noexcept {
     const auto* ev = static_cast<const events::ModuleStateChangedEvent*>(raw_event);
@@ -88,12 +97,7 @@ void on_module_state_changed(void* raw_event) noexcept {
             s_toast_count = 0;
             return;
         }
-        uint8_t expected = 0;
-        if (s_welcome_shown.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
-            ToastEntry& toast = push_toast_slot(1);
-            const char* key_name = input::get_key_name(get_gui_module()->keybind);
-            std::snprintf(toast.text, kToastTextMaxChars, "Press %s to open GUI", key_name);
-        }
+        maybe_push_welcome_toast();
         return;
     }
 
@@ -130,6 +134,8 @@ void on_gui_frame_poll(void* raw_event) noexcept {
         s_pending_disabled_count = 0;
         return;
     }
+
+    maybe_push_welcome_toast();
 
     while (s_toast_count > 0 && s_toasts[s_toast_head % kMaxToasts].elapsed > 5.0f) {
         ++s_toast_head;
@@ -314,6 +320,7 @@ events::Module create_module() noexcept {
     mod.name = "Notifications";
     mod.description = "Informs you when certain actions are performed.";
     mod.category = events::ModuleCategory::Visual;
+    mod.enabled = true;
     mod.flags = events::kModuleFlagNoKeybind |
                 events::kModuleFlagNoToggleSwitch |
                 events::kModuleFlagHiddenFromHud;

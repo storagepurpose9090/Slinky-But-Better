@@ -1,7 +1,11 @@
 # Build output (regenerable; ~27 MB of objects)
 build/
 
-# OS / editor metadata
+# Editor / local notes
+.vscode/
+promt.txt
+
+# OS metadata
 Thumbs.db
 Desktop.ini
 .DS_Store

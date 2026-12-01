@@ -40,6 +40,8 @@ A ready-to-run copy is in [`compiled-slinky/`](compiled-slinky/):
 5. Wait for `Injection successful` — the window closes by itself.
 6. Press **Right Shift** in game to open the menu.
 
+![Slinky loader in the console](docs/loader.png)
+
 If Windows SmartScreen warns, choose **More info → Run anyway**.
 
 ### Alt Manager (cracked / offline username)
@@ -106,6 +108,7 @@ Slinky-But-Better/
 ├── compiled-slinky/            # ready-to-run loader + DLL (for non-coders)
 │   ├── SlinkyClient.exe
 │   └── libslinky.dll
+├── docs/loader.png             # screenshot of the loader in the console
 ├── openslinky-main/openslinky-main/
 │   ├── src/                    # all client C++ source
 │   │   ├── account/            # Alt Manager (Session swap)
